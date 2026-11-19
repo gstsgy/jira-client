@@ -1,7 +1,7 @@
 import type { JiraIssueRaw } from '../shared/types'
 
 export const ISSUE_FIELDS = [
-  'key', 'summary', 'description', 'status', 'priority', 'issuetype', 'project', 'assignee',
+  'key', 'summary', 'description', 'status', 'priority', 'issuetype', 'project', 'assignee', 'reporter',
   'duedate', 'created', 'updated', 'resolutiondate',
   'timeoriginalestimate', 'timeestimate', 'timespent',
   'customfield_10105', 'customfield_10109', 'customfield_10110', 'customfield_10111',
@@ -23,6 +23,8 @@ export interface Issue {
   projectName: string
   assignee: string
   assigneeName: string
+  reporter: string
+  reporterName: string
   updated: string
   created: string
   due: string | null
@@ -80,6 +82,8 @@ export function normalizeIssue(raw: JiraIssueRaw, baseUrl: string): Issue {
     projectName: f.project?.name || f.project?.key || '-',
     assignee: f.assignee?.displayName || '未指派',
     assigneeName: f.assignee?.name || '',
+    reporter: f.reporter?.displayName || '',
+    reporterName: f.reporter?.name || '',
     updated: f.updated || '',
     created: f.created || '',
     due: f.duedate || null,

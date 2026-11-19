@@ -1,14 +1,14 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  AlertTriangle, CalendarClock, Check, CheckCircle2, ChevronRight, CircleCheck, Clock3,
+  AlertTriangle, CalendarClock, Check, CheckCircle2, ChevronDown, ChevronRight, CircleCheck, Clock3,
   Eye, EyeOff, Flame, FolderKanban, FolderOpen, Layers3, ListTodo, LoaderCircle,
-  Pencil, PlugZap, RefreshCw, RotateCcw, Save, Search, Settings, ShieldCheck, Target,
+  Plus, PlugZap, RefreshCw, RotateCcw, Save, Search, Settings, ShieldCheck, Target,
   ExternalLink, X, type LucideIcon
 } from 'lucide-react'
-import type { JiraConfig, JiraPriority, JiraProjectRaw, JiraSearchResult, JiraSprint, JiraTransition, JiraUser } from '../shared/types'
-import { DEFAULT_CONFIG } from '../shared/defaults'
+import type { JiraConfig, JiraProjectRaw, JiraSearchResult, JiraSprint, JiraTransition, JiraUser } from '../shared/types'
+import { DEFAULT_CONFIG, JQL } from '../shared/defaults'
 import {
-  ISSUE_FIELDS, daysUntil, formatDate, isOverdue, normalizeIssue, priorityTone,
+  ISSUE_FIELDS, formatDate, normalizeIssue, priorityTone,
   relativeTime, secondsToHours, typeTone, type Issue
 } from './lib'
 
@@ -149,11 +149,6 @@ function WeekToggle({ checked, onChange, sprint }: { checked: boolean; onChange:
   )
 }
 
-function PriorityBadge({ issue }: { issue: Issue }) {
-  const tone = priorityTone(issue.priority, issue.priorityId)
-  return <span className={`priority-badge ${tone}`}><i />{issue.priority}</span>
-}
-
 function IssueTable({
   issues, variant, onOpen, onComplete, completingKey
 }: {
@@ -171,13 +166,13 @@ function IssueTable({
         <table className="issue-table todo-table">
           <thead>
             <tr>
+              <th style={{ width: 88 }}>操作</th>
               <th style={{ width: '34%' }}>标题</th>
               <th style={{ width: 92 }}>类型</th>
               <th style={{ width: 142 }}>Sprint</th>
               <th style={{ width: 108 }}>状态</th>
               <th style={{ width: 150 }}>项目</th>
               <th style={{ width: 104 }}>初始预估</th>
-              <th style={{ width: 88 }}>操作</th>
             </tr>
           </thead>
           <tbody>
@@ -185,12 +180,21 @@ function IssueTable({
               return (
                 <tr key={issue.key} className={issue.epicKey ? '' : 'unlinked'} onClick={() => onOpen(issue)}>
                   <td>
+                    <div className="row-actions">
+                      <button
+                        className="icon-btn done"
+                        title="标记完成并同步 Jira"
+                        disabled={completingKey === issue.key}
+                        onClick={(e) => { e.stopPropagation(); onComplete?.(issue) }}
+                      >
+                        {completingKey === issue.key ? <LoaderCircle size={16} className="spin" /> : <Check size={18} />}
+                      </button>
+                    </div>
+                  </td>
+                  <td>
                     <div className="issue-title">{issue.summary}</div>
                     <div className="issue-meta">
                       <span className="todo-key">{issue.key}</span>
-                      {issue.epicKey
-                        ? <span className="epic-link">Epic · {issue.epicName || issue.epicKey}</span>
-                        : <span className="no-epic">未关联 Epic</span>}
                       {issue.points !== null && <span>{issue.points} 点</span>}
                     </div>
                   </td>
@@ -203,21 +207,6 @@ function IssueTable({
                       ? <span className="estimate">{Math.round(issue.originalEstimate / 3600 * 10) / 10}h</span>
                       : <span className="muted">-</span>}
                   </td>
-                  <td>
-                    <div className="row-actions">
-                      <button
-                        className="icon-btn done"
-                        title="标记完成并同步 Jira"
-                        disabled={completingKey === issue.key}
-                        onClick={(e) => { e.stopPropagation(); onComplete?.(issue) }}
-                      >
-                        {completingKey === issue.key ? <LoaderCircle size={14} className="spin" /> : <Check size={15} />}
-                      </button>
-                      <button className="icon-btn" title="编辑明细" onClick={(e) => { e.stopPropagation(); onOpen(issue) }}>
-                        <Pencil size={14} />
-                      </button>
-                    </div>
-                  </td>
                 </tr>
               )
             })}
@@ -229,58 +218,42 @@ function IssueTable({
 
   return (
     <div className="table-wrap">
-      <table className="issue-table">
+      <table className="issue-table todo-table">
         <thead>
           <tr>
-            <th style={{ width: 130 }}>编号 / 类型</th>
-            <th>标题</th>
+            <th style={{ width: '34%' }}>标题</th>
+            <th style={{ width: 92 }}>类型</th>
+            <th style={{ width: 142 }}>Sprint</th>
+            <th style={{ width: 108 }}>状态</th>
             <th style={{ width: 150 }}>项目</th>
-            <th style={{ width: 104 }}>状态</th>
-            <th style={{ width: 96 }}>优先级</th>
-            <th style={{ width: 92 }}>负责人</th>
-            <th style={{ width: 118 }}>{variant === 'done' ? '完成时间' : '更新时间'}</th>
-            <th style={{ width: 102 }}>到期</th>
-            <th style={{ width: 34 }} />
+            <th style={{ width: 104 }}>初始预估</th>
           </tr>
         </thead>
         <tbody>
-          {issues.map((issue) => {
-            const days = daysUntil(issue.due)
-            const overdue = isOverdue(issue)
-            return (
-              <tr key={issue.key} onClick={() => onOpen(issue)}>
-                <td>
-                  <div className="key-cell">
-                    <span className={`type-dot ${issue.type.toLowerCase().includes('epic') ? 'epic' : issue.type.includes('故障') ? 'bug' : 'task'}`} />
-                    <div><span className="issue-key">{issue.key}</span><small>{issue.type}</small></div>
-                  </div>
-                </td>
-                <td>
-                  <div className="issue-title">{issue.summary}</div>
-                  <div className="issue-meta">
-                    {issue.epicName && <span>Epic · {issue.epicName}</span>}
-                    {issue.sprint && <span>Sprint · {issue.sprint}</span>}
-                    {issue.points !== null && <span>{issue.points} 点</span>}
-                  </div>
-                </td>
-                <td><span className="project-name" title={issue.projectName}>{issue.projectName}</span></td>
-                <td><span className={`status-badge ${statusTone(issue)}`}>{issue.status}</span></td>
-                <td><PriorityBadge issue={issue} /></td>
-                <td>{issue.assignee}</td>
-                <td className="muted">
-                  {variant === 'done' ? formatDate(issue.resolved, false) : relativeTime(issue.updated)}
-                </td>
-                <td>
-                  {issue.due ? (
-                    <span className={`due ${overdue ? 'overdue' : days !== null && days <= 3 ? 'soon' : ''}`}>
-                      {overdue ? `逾期 ${Math.abs(days!)} 天` : days === 0 ? '今天到期' : formatDate(issue.due, false)}
-                    </span>
-                  ) : <span className="muted">-</span>}
-                </td>
-                <td><ExternalLink size={14} className="row-link" /></td>
-              </tr>
-            )
-          })}
+          {issues.map((issue) => (
+            <tr
+              key={issue.key}
+              onClick={() => onOpen(issue)}
+              title={issue.resolved ? `完成时间：${formatDate(issue.resolved, false)}` : undefined}
+            >
+              <td>
+                <div className="issue-title">{issue.summary}</div>
+                <div className="issue-meta">
+                  <span className="todo-key">{issue.key}</span>
+                  {issue.points !== null && <span>{issue.points} 点</span>}
+                </div>
+              </td>
+              <td><span className={`type-chip ${typeTone(issue.type)}`}>{issue.type}</span></td>
+              <td><span className={`sprint-chip ${issue.sprint ? 'active' : ''}`}>{issue.sprint || '未排期'}</span></td>
+              <td><span className={`status-badge ${statusTone(issue)}`}>{issue.status}</span></td>
+              <td><span className="project-name" title={issue.projectName}>{issue.projectName}</span></td>
+              <td>
+                {issue.originalEstimate !== null
+                  ? <span className="estimate">{Math.round(issue.originalEstimate / 3600 * 10) / 10}h</span>
+                  : <span className="muted">-</span>}
+              </td>
+            </tr>
+          ))}
         </tbody>
       </table>
     </div>
@@ -288,11 +261,12 @@ function IssueTable({
 }
 
 function EpicTable({
-  epics, progress, onOpen
+  epics, progress, onOpen, onAddTask
 }: {
   epics: Issue[]
   progress: Record<string, { total: number; done: number }>
   onOpen: (issue: Issue) => void
+  onAddTask: (epic: Issue) => void
 }) {
   if (epics.length === 0) return <div className="empty-state">没有符合条件的 Epic</div>
   return (
@@ -308,7 +282,7 @@ function EpicTable({
             <th style={{ width: 74 }}>故事点</th>
             <th style={{ width: 170 }}>子任务进度</th>
             <th style={{ width: 106 }}>目标日期</th>
-            <th style={{ width: 34 }} />
+            <th style={{ width: 74 }}>操作</th>
           </tr>
         </thead>
         <tbody>
@@ -335,7 +309,18 @@ function EpicTable({
                   ) : <span className="muted">-</span>}
                 </td>
                 <td className="muted">{formatDate(epic.targetEnd, false)}</td>
-                <td><ExternalLink size={14} className="row-link" /></td>
+                <td>
+                  <div className="row-actions">
+                    <button
+                      className="icon-btn add-task"
+                      title="新增 Task（预填此 Epic）"
+                      onClick={(e) => { e.stopPropagation(); onAddTask(epic) }}
+                    >
+                      <Plus size={16} />
+                    </button>
+                    <ExternalLink size={14} className="row-link" />
+                  </div>
+                </td>
               </tr>
             )
           })}
@@ -386,7 +371,6 @@ interface SettingsProps {
   draft: JiraConfig
   onChange: (config: JiraConfig) => void
   onSave: () => void
-  onResetJql: () => void
   onTest: () => void
   testResult: { ok: boolean; message: string } | null
   saving: boolean
@@ -400,16 +384,8 @@ function SettingsPage(props: SettingsProps) {
   const setToken = (token: string) => onChange({ ...draft, token })
   const setPageSize = (key: keyof JiraConfig['pageSize'], value: number) =>
     onChange({ ...draft, pageSize: { ...draft.pageSize, [key]: value } })
-  const setJql = (key: keyof JiraConfig['jql'], value: string) =>
-    onChange({ ...draft, jql: { ...draft.jql, [key]: value } })
-
-  const jqlFields: { key: keyof JiraConfig['jql']; label: string; hint: string }[] = [
-    { key: 'todo', label: '待办任务', hint: '默认：10100 任务 / 10001 故事 / 10102 故障' },
-    { key: 'done', label: '已完成任务', hint: '默认：任务 / 故事 / 故障，且当前活跃 Sprint 完成' },
-    { key: 'epicMine', label: '我负责的 Epic', hint: '默认：分派给我且未完成的 Epic' },
-    { key: 'epicAll', label: '全部活跃 Epic', hint: '默认：所有未完成的 Epic' },
-    { key: 'projectIssues', label: '项目统计任务', hint: '默认：任务 / 故事 / 故障的 ID' }
-  ]
+  const setDefaultReporter = (user: JiraUser) =>
+    onChange({ ...draft, defaultReporter: { name: user.name, displayName: user.displayName, emailAddress: user.emailAddress || '' } })
 
   return (
     <div className="settings-layout">
@@ -450,22 +426,16 @@ function SettingsPage(props: SettingsProps) {
             <label className="field"><span>Epic 数量上限</span><input type="number" min={10} max={1000} value={draft.pageSize.epic} onChange={(e) => setPageSize('epic', Number(e.target.value))} /></label>
             <label className="field"><span>自动刷新（分钟，0 关闭）</span><input type="number" min={0} max={1440} value={draft.refreshMinutes} onChange={(e) => onChange({ ...draft, refreshMinutes: Number(e.target.value) })} /></label>
           </div>
-          <div className="panel-note"><ShieldCheck size={15} /> Token 与配置只保存在本机用户目录，不会上传到任何服务。</div>
-        </section>
-
-        <section className="panel wide">
-          <div className="panel-head">
-            <h3>高级查询（JQL）</h3>
-            <button className="btn ghost" onClick={props.onResetJql}><RotateCcw size={14} /> 恢复默认</button>
-          </div>
-          <div className="jql-grid">
-            {jqlFields.map((field) => (
-              <label className="field" key={field.key}>
-                <span>{field.label} <small>{field.hint}</small></span>
-                <textarea rows={2} value={draft.jql[field.key]} onChange={(e) => setJql(field.key, e.target.value)} spellCheck={false} />
-              </label>
-            ))}
-          </div>
+          <label className="field" style={{ marginTop: 12 }}>
+            <span>默认报告人 <small>新增待办时自动填入，可搜索</small></span>
+            <UserSelect
+              value={draft.defaultReporter?.name || ''}
+              defaultLabel={draft.defaultReporter?.displayName || draft.defaultReporter?.name}
+              onChange={setDefaultReporter}
+              placeholder="搜索 Jira 用户"
+            />
+          </label>
+          <div className="panel-note"><ShieldCheck size={15} /> Token 与配置只保存在本机用户目录，不会上传到任何服务；查询条件（JQL）已固化在代码中，需改源码并重新构建后生效。</div>
         </section>
       </div>
       <div className="settings-footer">
@@ -480,19 +450,21 @@ function SettingsPage(props: SettingsProps) {
 
 interface IssueEditModalProps {
   issue: Issue
-  priorities: JiraPriority[]
   onClose: () => void
   onSaved: () => void
 }
 
-function IssueEditModal({ issue, priorities, onClose, onSaved }: IssueEditModalProps) {
+function IssueEditModal({ issue, onClose, onSaved }: IssueEditModalProps) {
+  const isEpic = issue.typeId === '10000' || issue.type.toLowerCase().includes('epic')
   const [summary, setSummary] = useState(issue.summary)
   const [typeId, setTypeId] = useState(issue.typeId || '10100')
-  const [description, setDescription] = useState(issue.description || '')
-  const [priorityId, setPriorityId] = useState(issue.priorityId || '3')
-  const [assigneeName, setAssigneeName] = useState(issue.assigneeName)
-  const [due, setDue] = useState(issue.due ? issue.due.slice(0, 10) : '')
-  const [points, setPoints] = useState(issue.points === null ? '' : String(issue.points))
+  const [epicName, setEpicName] = useState(issue.epicName || '')
+  const [assignee, setAssignee] = useState<JiraUser>({
+    name: issue.assigneeName, displayName: issue.assignee || issue.assigneeName, emailAddress: ''
+  })
+  const [reporter, setReporter] = useState<JiraUser>({
+    name: issue.reporterName, displayName: issue.reporter || issue.reporterName, emailAddress: ''
+  })
   const [originalHours, setOriginalHours] = useState(secondsToHours(issue.originalEstimate))
   const [remainingHours, setRemainingHours] = useState(secondsToHours(issue.remainingEstimate))
   const [sprintId, setSprintId] = useState(issue.sprintId || '')
@@ -553,21 +525,24 @@ function IssueEditModal({ issue, priorities, onClose, onSaved }: IssueEditModalP
       return `${Number.isInteger(n) ? n : Math.round(n * 100) / 100}h`
     }
     try {
-      await window.jiraApi.updateIssue(issue.key, {
+      const fields: Record<string, unknown> = {
         summary: summary.trim(),
-        issuetype: { id: typeId },
-        description,
-        priority: { id: priorityId },
-        assignee: assigneeName.trim() ? { name: assigneeName.trim() } : null,
-        duedate: due || null,
-        customfield_10111: points === '' ? null : Number(points),
-        customfield_10109: sprintId ? Number(sprintId) : null,
-        customfield_10110: epicKey || null,
-        timetracking: {
+        assignee: assignee.name ? { name: assignee.name } : null,
+        reporter: reporter.name ? { name: reporter.name } : null
+      }
+      if (isEpic) {
+        // Epic 没有 Sprint / Epic Link / 工时 / 故事点，只改通用字段 + Epic 名称
+        fields.customfield_10105 = epicName.trim() || summary.trim()
+      } else {
+        fields.issuetype = { id: typeId }
+        fields.customfield_10109 = sprintId ? Number(sprintId) : null
+        fields.customfield_10110 = epicKey || null
+        fields.timetracking = {
           originalEstimate: hoursText(originalHours),
           remainingEstimate: hoursText(remainingHours)
         }
-      })
+      }
+      await window.jiraApi.updateIssue(issue.key, fields)
       // 状态只能通过工作流流转修改，不能作为普通字段写入
       if (statusId) {
         await window.jiraApi.transition(issue.key, statusId)
@@ -593,7 +568,11 @@ function IssueEditModal({ issue, priorities, onClose, onSaved }: IssueEditModalP
         <div className="modal-body">
           {error && <div className="modal-error"><AlertTriangle size={14} />{error}</div>}
           <div className="modal-grid">
-            <label className="field full"><span>标题</span><input value={summary} onChange={(e) => setSummary(e.target.value)} /></label>
+            <label className="field full"><span>标题</span><input className="title-input" value={summary} onChange={(e) => setSummary(e.target.value)} /></label>
+            <label className="field">
+              <span>项目</span>
+              <div className="readonly">{issue.projectKey} · {issue.projectName}</div>
+            </label>
             <label className="field">
               <span>状态</span>
               <select value={statusId} onChange={(e) => setStatusId(e.target.value)}>
@@ -603,6 +582,343 @@ function IssueEditModal({ issue, priorities, onClose, onSaved }: IssueEditModalP
                 ))}
               </select>
             </label>
+            <label className="field full">
+              <span>{isEpic ? 'Epic 名称' : 'Epic'}</span>
+              {isEpic ? (
+                <input value={epicName} onChange={(e) => setEpicName(e.target.value)} />
+              ) : (
+                <select value={epicKey} onChange={(e) => setEpicKey(e.target.value)}>
+                  <option value="">无 Epic</option>
+                  {epicOptions.map((e) => (
+                    <option value={e.key} key={e.key}>{e.key} · {e.name}</option>
+                  ))}
+                </select>
+              )}
+            </label>
+            {!isEpic && <>
+              <label className="field"><span>初始预估（小时）</span><input type="number" min={0} step="0.5" value={originalHours} onChange={(e) => setOriginalHours(e.target.value)} /></label>
+              <label className="field"><span>剩余估计量（小时）</span><input type="number" min={0} step="0.5" value={remainingHours} onChange={(e) => setRemainingHours(e.target.value)} /></label>
+              <label className="field">
+                <span>类型</span>
+                <select value={typeId} onChange={(e) => setTypeId(e.target.value)}>
+                  <option value="10100">任务</option>
+                  <option value="10001">故事</option>
+                  <option value="10102">故障</option>
+                </select>
+              </label>
+              <label className="field">
+                <span>Sprint</span>
+                <select value={sprintId} onChange={(e) => setSprintId(e.target.value)}>
+                  <option value="">未排期</option>
+                  {sprintOptions.map((s) => (
+                    <option value={s.id} key={s.id}>
+                      {s.name}{s.state === 'active' ? '（进行中）' : s.state === 'future' ? '（未开始）' : ''}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </>}
+            <label className="field"><span>经办人</span>
+              <UserSelect
+                value={assignee.name}
+                defaultLabel={assignee.displayName || assignee.name}
+                onChange={setAssignee}
+                placeholder="搜索经办人"
+              />
+            </label>
+            <label className="field"><span>报告人</span>
+              <UserSelect
+                value={reporter.name}
+                defaultLabel={reporter.displayName || reporter.name}
+                onChange={setReporter}
+                placeholder="搜索报告人"
+              />
+            </label>
+          </div>
+        </div>
+        <div className="modal-footer">
+          <button className="btn ghost" onClick={() => void window.jiraApi.openExternal(issue.url)}><ExternalLink size={14} />在 Jira 中打开</button>
+          <div className="modal-footer-right">
+            <button className="btn secondary" onClick={onClose}>取消</button>
+            <button className="btn primary" onClick={() => void save()} disabled={saving}>
+              {saving ? <LoaderCircle size={15} className="spin" /> : <Save size={15} />} 保存修改
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+interface SearchOption { value: string; label: string }
+
+// 可搜索下拉：输入即过滤，点击选项选中；value 为 '' 时显示 placeholder
+function SearchableSelect({ value, options, onChange, placeholder, disabled }: {
+  value: string
+  options: SearchOption[]
+  onChange: (value: string) => void
+  placeholder?: string
+  disabled?: boolean
+}) {
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const rootRef = useRef<HTMLDivElement>(null)
+  const selected = options.find((o) => o.value === value)
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    return q ? options.filter((o) => o.label.toLowerCase().includes(q) || o.value.toLowerCase().includes(q)) : options
+  }, [options, query])
+
+  useEffect(() => {
+    if (!open) return
+    const onDown = (e: MouseEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false)
+    }
+    document.addEventListener('mousedown', onDown)
+    return () => document.removeEventListener('mousedown', onDown)
+  }, [open])
+
+  return (
+    <div className={`combo${disabled ? ' disabled' : ''}`} ref={rootRef}>
+      <input
+        value={open ? query : (selected?.label || '')}
+        placeholder={placeholder || '请选择'}
+        disabled={disabled}
+        onFocus={() => { setQuery(''); setOpen(true) }}
+        onChange={(e) => { setQuery(e.target.value); if (!open) setOpen(true) }}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') setOpen(false)
+          if (e.key === 'Enter' && filtered.length) { onChange(filtered[0].value); setOpen(false); setQuery('') }
+        }}
+      />
+      <span className="combo-caret"><ChevronDown size={14} /></span>
+      {open && (
+        <div className="combo-menu">
+          {filtered.length === 0 && <div className="combo-empty">无匹配项</div>}
+          {filtered.map((o) => (
+            <div
+              key={o.value}
+              className={`combo-option${o.value === value ? ' active' : ''}`}
+              onMouseDown={(e) => { e.preventDefault(); onChange(o.value); setOpen(false); setQuery('') }}
+            >{o.label}</div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+// 用户搜索下拉：输入关键词远程搜索 Jira 用户，value 为账号(name)，显示 displayName
+function UserSelect({ value, defaultLabel, onChange, placeholder }: {
+  value: string
+  defaultLabel?: string
+  onChange: (user: JiraUser) => void
+  placeholder?: string
+}) {
+  const [open, setOpen] = useState(false)
+  const [query, setQuery] = useState('')
+  const [users, setUsers] = useState<JiraUser[]>([])
+  const [loading, setLoading] = useState(false)
+  const rootRef = useRef<HTMLDivElement>(null)
+  const [label, setLabel] = useState(defaultLabel || '')
+
+  useEffect(() => { setLabel(defaultLabel || '') }, [defaultLabel])
+
+  useEffect(() => {
+    if (!open) return
+    const onDown = (e: MouseEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false)
+    }
+    document.addEventListener('mousedown', onDown)
+    return () => document.removeEventListener('mousedown', onDown)
+  }, [open])
+
+  useEffect(() => {
+    const q = query.trim()
+    if (!q) { setUsers([]); setLoading(false); return }
+    let cancelled = false
+    setLoading(true)
+    const timer = setTimeout(() => {
+      window.jiraApi.users(q).then((list) => {
+        if (!cancelled) { setUsers(list); setLoading(false) }
+      }).catch(() => { if (!cancelled) { setUsers([]); setLoading(false) } })
+    }, 250)
+    return () => { cancelled = true; clearTimeout(timer) }
+  }, [query])
+
+  const pick = (u: JiraUser) => { setLabel(u.displayName || u.name); onChange(u); setOpen(false); setQuery(''); setUsers([]) }
+
+  return (
+    <div className="combo" ref={rootRef}>
+      <input
+        value={open ? query : label}
+        placeholder={placeholder || '输入姓名搜索'}
+        onFocus={() => { setQuery(''); setOpen(true) }}
+        onChange={(e) => { setQuery(e.target.value); if (!open) setOpen(true) }}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') setOpen(false)
+          if (e.key === 'Enter' && users.length) { e.preventDefault(); pick(users[0]) }
+        }}
+      />
+      <span className="combo-caret"><ChevronDown size={14} /></span>
+      {open && (
+        <div className="combo-menu">
+          {query.trim() === '' && <div className="combo-empty">输入姓名或账号搜索</div>}
+          {query.trim() !== '' && loading && <div className="combo-empty">搜索中…</div>}
+          {query.trim() !== '' && !loading && users.length === 0 && <div className="combo-empty">无匹配用户</div>}
+          {users.map((u) => (
+            <div
+              key={u.name}
+              className={`combo-option${u.name === value ? ' active' : ''}`}
+              onMouseDown={(e) => { e.preventDefault(); pick(u) }}
+            >{u.displayName} <small style={{ color: '#98a2b3' }}>({u.name})</small></div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+interface CreateIssueModalProps {
+  projects: JiraProjectRaw[]
+  currentUser: JiraUser | null
+  defaultReporter?: JiraUser
+  preferredProjectKeys?: string[]
+  presetEpic?: { key: string; name: string; projectKey: string }
+  onClose: () => void
+  onCreated: (key: string) => void
+}
+
+function CreateIssueModal({ projects, currentUser, defaultReporter, preferredProjectKeys = [], presetEpic, onClose, onCreated }: CreateIssueModalProps) {
+  const orderedProjects = useMemo(() => {
+    const pref = new Set(preferredProjectKeys)
+    return [...projects].sort((a, b) => Number(pref.has(b.key)) - Number(pref.has(a.key)))
+  }, [projects, preferredProjectKeys])
+  const [projectKey, setProjectKey] = useState(presetEpic?.projectKey || orderedProjects[0]?.key || '')
+  const [typeId, setTypeId] = useState('10100')
+  const [summary, setSummary] = useState(presetEpic?.name || '')
+  const [epicKey, setEpicKey] = useState(presetEpic?.key || '')
+  const [sprintId, setSprintId] = useState('')
+  const [assignee, setAssignee] = useState<JiraUser | null>(currentUser)
+  // 报告人默认取配置里的 defaultReporter
+  const [reporter, setReporter] = useState<JiraUser>(
+    defaultReporter || { name: '', displayName: '', emailAddress: '' }
+  )
+  const [originalHours, setOriginalHours] = useState('')
+  const [remainingHours, setRemainingHours] = useState('')
+  const [epics, setEpics] = useState<{ key: string; name: string }[]>(
+    presetEpic ? [{ key: presetEpic.key, name: presetEpic.name }] : []
+  )
+  const [sprints, setSprints] = useState<JiraSprint[]>([])
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  // 项目变化时加载该项目的未完成 Epic 与活跃 Sprint
+  // 从 Epic 行跳转过来时，首次挂载保留预选 Epic，不清空
+  const presetProjectRef = useRef(presetEpic?.projectKey || '')
+  useEffect(() => {
+    let cancelled = false
+    // 用户手动切换项目时清空 Epic 重选（首次挂载 projectKey 与 preset 相同，不清）
+    if (projectKey !== presetProjectRef.current) {
+      setEpicKey('')
+      presetProjectRef.current = projectKey
+    }
+    setSprintId('')
+    if (!projectKey) return
+    window.jiraApi.search({
+      jql: `issuetype = Epic AND project = ${projectKey} AND statusCategory != Done ORDER BY updated DESC`,
+      maxResults: 100,
+      fields: 'summary,customfield_10105'
+    }).then((res) => {
+      if (!cancelled) {
+        const loaded = (res.issues || []).map((i) => ({
+          key: i.key,
+          name: typeof i.fields.customfield_10105 === 'string' && i.fields.customfield_10105.trim()
+            ? i.fields.customfield_10105 : (i.fields.summary || i.key)
+        }))
+        // 预选 Epic 合并进列表，保证下拉能显示 label
+        if (presetEpic && projectKey === presetEpic.projectKey && !loaded.some((e) => e.key === presetEpic.key)) {
+          loaded.unshift({ key: presetEpic.key, name: presetEpic.name })
+        }
+        setEpics(loaded)
+      }
+    }).catch(() => { /* 拉不到 Epic 时保留空列表 */ })
+    // Sprint 用当前活跃看板（默认 16），flt 与项目强相关时可调整
+    window.jiraApi.sprints(16).then((list) => {
+      if (!cancelled) {
+        setSprints(list)
+        const active = list.find((s) => s.state === 'active')
+        if (active) setSprintId(String(active.id))
+      }
+    }).catch(() => { /* 拉不到 Sprint 时保留空列表 */ })
+    return () => { cancelled = true }
+  }, [projectKey])
+
+  const hoursText = (value: string) => {
+    const trimmed = value.trim()
+    if (!trimmed || !Number.isFinite(Number(trimmed))) return ''
+    const n = Number(trimmed)
+    return `${Number.isInteger(n) ? n : Math.round(n * 100) / 100}h`
+  }
+
+  const create = async () => {
+    if (!summary.trim()) { setError('标题不能为空'); return }
+    if (!projectKey) { setError('请选择项目'); return }
+    if (!epicKey) { setError('请选择 Epic（该 Jira 创建任务时 Epic 为必填）'); return }
+    setSaving(true)
+    setError(null)
+    const fields: Record<string, unknown> = {
+      project: { key: projectKey },
+      issuetype: { id: typeId },
+      summary: summary.trim(),
+      reporter: reporter.name ? { name: reporter.name } : undefined,
+      customfield_10110: epicKey,
+      assignee: assignee?.name ? { name: assignee.name } : undefined
+    }
+    if (sprintId) fields.customfield_10109 = Number(sprintId)
+    const tt = { originalEstimate: hoursText(originalHours), remainingEstimate: hoursText(remainingHours) }
+    if (tt.originalEstimate || tt.remainingEstimate) fields.timetracking = tt
+    try {
+      const created = await window.jiraApi.createIssue(fields)
+      onCreated(created.key)
+    } catch (err) {
+      setError(errorText(err))
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="modal-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}>
+      <div className="modal">
+        <div className="modal-head">
+          <div className="modal-title"><h2>新增待办</h2></div>
+          <button className="icon-btn" onClick={onClose} aria-label="关闭"><X size={17} /></button>
+        </div>
+        <div className="modal-body">
+          {error && <div className="modal-error"><AlertTriangle size={14} />{error}</div>}
+          <div className="modal-grid">
+            <label className="field full"><span>标题</span><input className="title-input" value={summary} onChange={(e) => setSummary(e.target.value)} placeholder="简要描述要做什么" /></label>
+            <label className="field">
+              <span>项目</span>
+              <SearchableSelect
+                value={projectKey}
+                options={orderedProjects.map((p) => ({ value: p.key, label: `${p.key} · ${p.name}` }))}
+                onChange={setProjectKey}
+                placeholder="搜索项目"
+              />
+            </label>
+            <label className="field full">
+              <span>Epic（必填）</span>
+              <SearchableSelect
+                value={epicKey}
+                options={epics.map((e) => ({ value: e.key, label: `${e.key} · ${e.name}` }))}
+                onChange={setEpicKey}
+                placeholder="搜索 Epic"
+              />
+            </label>
+            <label className="field"><span>初始预估（小时）</span><input type="number" min={0} step="0.5" value={originalHours} onChange={(e) => setOriginalHours(e.target.value)} /></label>
+            <label className="field"><span>剩余估计量（小时）</span><input type="number" min={0} step="0.5" value={remainingHours} onChange={(e) => setRemainingHours(e.target.value)} /></label>
             <label className="field">
               <span>类型</span>
               <select value={typeId} onChange={(e) => setTypeId(e.target.value)}>
@@ -614,43 +930,33 @@ function IssueEditModal({ issue, priorities, onClose, onSaved }: IssueEditModalP
             <label className="field">
               <span>Sprint</span>
               <select value={sprintId} onChange={(e) => setSprintId(e.target.value)}>
-                <option value="">未排期</option>
-                {sprintOptions.map((s) => (
-                  <option value={s.id} key={s.id}>
-                    {s.name}{s.state === 'active' ? '（进行中）' : s.state === 'future' ? '（未开始）' : ''}
-                  </option>
-                ))}
+                <option value="">不排期</option>
+                {sprints.map((s) => <option value={s.id} key={s.id}>{s.name}{s.state === 'active' ? '（进行中）' : ''}</option>)}
               </select>
             </label>
-            <label className="field">
-              <span>Epic</span>
-              <select value={epicKey} onChange={(e) => setEpicKey(e.target.value)}>
-                <option value="">无 Epic</option>
-                {epicOptions.map((e) => (
-                  <option value={e.key} key={e.key}>{e.key} · {e.name}</option>
-                ))}
-              </select>
+            <label className="field"><span>经办人</span>
+              <UserSelect
+                value={assignee?.name || ''}
+                defaultLabel={assignee?.displayName || assignee?.name}
+                onChange={setAssignee}
+                placeholder="搜索经办人"
+              />
             </label>
-            <label className="field">
-              <span>优先级</span>
-              <select value={priorityId} onChange={(e) => setPriorityId(e.target.value)}>
-                {priorities.map((p) => <option value={p.id} key={p.id}>{p.name}</option>)}
-              </select>
+            <label className="field"><span>报告人</span>
+              <UserSelect
+                value={reporter.name}
+                defaultLabel={reporter.displayName || reporter.name}
+                onChange={setReporter}
+                placeholder="搜索报告人"
+              />
             </label>
-            <label className="field"><span>负责人（Jira 账号）</span><input value={assigneeName} onChange={(e) => setAssigneeName(e.target.value)} /></label>
-            <label className="field"><span>到期日</span><input type="date" value={due} onChange={(e) => setDue(e.target.value)} /></label>
-            <label className="field"><span>故事点</span><input type="number" min={0} value={points} onChange={(e) => setPoints(e.target.value)} /></label>
-            <label className="field"><span>初始预估（小时）</span><input type="number" min={0} step="0.5" value={originalHours} onChange={(e) => setOriginalHours(e.target.value)} /></label>
-            <label className="field"><span>剩余估计量（小时）</span><input type="number" min={0} step="0.5" value={remainingHours} onChange={(e) => setRemainingHours(e.target.value)} /></label>
-            <label className="field full"><span>描述</span><textarea rows={5} value={description} onChange={(e) => setDescription(e.target.value)} /></label>
           </div>
         </div>
         <div className="modal-footer">
-          <button className="btn ghost" onClick={() => void window.jiraApi.openExternal(issue.url)}><ExternalLink size={14} />在 Jira 中打开</button>
           <div className="modal-footer-right">
             <button className="btn secondary" onClick={onClose}>取消</button>
-            <button className="btn primary" onClick={() => void save()} disabled={saving}>
-              {saving ? <LoaderCircle size={15} className="spin" /> : <Save size={15} />} 保存修改
+            <button className="btn primary" onClick={() => void create()} disabled={saving}>
+              {saving ? <LoaderCircle size={15} className="spin" /> : <Plus size={15} />} 创建到 Jira
             </button>
           </div>
         </div>
@@ -681,20 +987,21 @@ export default function App() {
   const [saving, setSaving] = useState(false)
   const [testing, setTesting] = useState(false)
   const [editing, setEditing] = useState<Issue | null>(null)
-  const [priorities, setPriorities] = useState<JiraPriority[]>([])
+  const [creating, setCreating] = useState(false)
+  const [createPreset, setCreatePreset] = useState<{ key: string; name: string; projectKey: string } | null>(null)
   const [completingKey, setCompletingKey] = useState<string | null>(null)
 
   const loadData = useCallback(async (cfg: JiraConfig, mode: EpicMode) => {
     setLoading(true)
     setError(null)
     try {
-      const epicJql = mode === 'mine' ? cfg.jql.epicMine : cfg.jql.epicAll
+      const epicJql = mode === 'mine' ? JQL.epicMine : JQL.epicAll
       const [todoRes, doneRes, epicRes, projectsRes, myRes] = await Promise.allSettled([
-        window.jiraApi.search({ jql: cfg.jql.todo, maxResults: cfg.pageSize.todo, fields: ISSUE_FIELDS }),
-        window.jiraApi.search({ jql: cfg.jql.done, maxResults: cfg.pageSize.done, fields: ISSUE_FIELDS }),
+        window.jiraApi.search({ jql: JQL.todo, maxResults: cfg.pageSize.todo, fields: ISSUE_FIELDS }),
+        window.jiraApi.search({ jql: JQL.done, maxResults: cfg.pageSize.done, fields: ISSUE_FIELDS }),
         window.jiraApi.search({ jql: epicJql, maxResults: cfg.pageSize.epic, fields: ISSUE_FIELDS }),
         window.jiraApi.projects(),
-        window.jiraApi.search({ jql: cfg.jql.projectIssues, maxResults: 1000, fields: 'project,status' })
+        window.jiraApi.search({ jql: JQL.projectIssues, maxResults: 1000, fields: 'project,status' })
       ])
 
       const failures = [todoRes, doneRes, epicRes, projectsRes, myRes].filter((r) => r.status === 'rejected')
@@ -764,12 +1071,6 @@ export default function App() {
       setError(errorText(err))
       setLoading(false)
     })
-    window.jiraApi.priorities().then(setPriorities).catch(() => {
-      setPriorities([
-        { id: '1', name: 'Highest' }, { id: '2', name: 'High' }, { id: '3', name: 'Medium' },
-        { id: '4', name: 'Low' }, { id: '5', name: 'Lowest' }
-      ])
-    })
     return () => { cancelled = true }
   }, [loadData])
 
@@ -792,8 +1093,6 @@ export default function App() {
     if (config) void loadData(config, mode)
   }
 
-  const handleOpen = (issue: Issue) => { void window.jiraApi.openExternal(issue.url) }
-
   const handleComplete = async (issue: Issue) => {
     if (!config) return
     setCompletingKey(issue.key)
@@ -811,6 +1110,12 @@ export default function App() {
   const handleIssueSaved = async () => {
     setEditing(null)
     setToast('明细已保存并同步 Jira')
+    if (config) await loadData(config, epicMode)
+  }
+
+  const handleCreated = async (key: string) => {
+    setCreating(false)
+    setToast(`${key} 已创建并同步 Jira`)
     if (config) await loadData(config, epicMode)
   }
 
@@ -901,6 +1206,12 @@ export default function App() {
     })
     return keys
   }, [data.todo])
+
+  // 新增待办时优先展示用户待办涉及的项目，避免默认落到全量第一个陌生项目
+  const preferredProjectKeys = useMemo(
+    () => Array.from(new Set(data.todo.map((i) => i.projectKey))),
+    [data.todo]
+  )
 
   const filteredProjects = useMemo(() => {
     const q = projectSearch.trim().toLowerCase()
@@ -1003,6 +1314,11 @@ export default function App() {
           <div><h1>{active.label}</h1><p>{active.desc}</p></div>
           <div className="topbar-actions">
             <span className="sync-time">上次同步：{lastSync ? formatDate(lastSync.toISOString()) : '--'}</span>
+            {page === 'todo' && (
+              <button className="btn primary" onClick={() => { setCreatePreset(null); setCreating(true) }} disabled={loading}>
+                <Plus size={15} /> 新增待办
+              </button>
+            )}
             <button className="btn secondary" onClick={handleRefresh} disabled={loading}>
               {loading ? <LoaderCircle size={15} className="spin" /> : <RefreshCw size={15} />} 刷新
             </button>
@@ -1063,7 +1379,15 @@ export default function App() {
                 <button className="btn ghost" onClick={() => { setSearch(''); setProjectFilter('all') }}><RotateCcw size={14} /> 重置</button>
               </div>
               {loading && !data.epics.length ? <div className="loading-state"><LoaderCircle size={22} className="spin" /> 正在加载 Jira 数据…</div> : (
-                <EpicTable epics={filteredEpics} progress={epicProgress} onOpen={handleOpen} />
+                <EpicTable
+                  epics={filteredEpics}
+                  progress={epicProgress}
+                  onOpen={setEditing}
+                  onAddTask={(epic) => {
+                    setCreatePreset({ key: epic.key, name: epic.epicName || epic.summary, projectKey: epic.projectKey })
+                    setCreating(true)
+                  }}
+                />
               )}
             </>
           )}
@@ -1097,7 +1421,6 @@ export default function App() {
               draft={draft}
               onChange={setDraft}
               onSave={() => void handleSave()}
-              onResetJql={() => setDraft({ ...draft, jql: { ...DEFAULT_CONFIG.jql } })}
               onTest={() => void handleTest()}
               testResult={testResult}
               saving={saving}
@@ -1110,9 +1433,20 @@ export default function App() {
       {editing && (
         <IssueEditModal
           issue={editing}
-          priorities={priorities}
           onClose={() => setEditing(null)}
           onSaved={() => void handleIssueSaved()}
+        />
+      )}
+
+      {creating && (
+        <CreateIssueModal
+          projects={data.projects}
+          currentUser={user}
+          defaultReporter={config?.defaultReporter}
+          preferredProjectKeys={preferredProjectKeys}
+          presetEpic={createPreset || undefined}
+          onClose={() => { setCreating(false); setCreatePreset(null) }}
+          onCreated={(key) => void handleCreated(key)}
         />
       )}
 

@@ -17,8 +17,10 @@ function readConfig(): JiraConfig {
     return {
       ...DEFAULT_CONFIG,
       ...saved,
-      jql: { ...DEFAULT_CONFIG.jql, ...(saved.jql || {}) },
-      pageSize: { ...DEFAULT_CONFIG.pageSize, ...(saved.pageSize || {}) }
+      // JQL 固化在代码中，忽略配置文件里的旧值
+      jql: { ...DEFAULT_CONFIG.jql },
+      pageSize: { ...DEFAULT_CONFIG.pageSize, ...(saved.pageSize || {}) },
+      defaultReporter: saved.defaultReporter || DEFAULT_CONFIG.defaultReporter
     }
   } catch {
     return { ...DEFAULT_CONFIG }
@@ -28,7 +30,9 @@ function readConfig(): JiraConfig {
 function writeConfig(config: JiraConfig): JiraConfig {
   const dir = path.dirname(configPath())
   fs.mkdirSync(dir, { recursive: true })
-  fs.writeFileSync(configPath(), JSON.stringify(config, null, 2), 'utf8')
+  // JQL 由代码管理，不写入配置文件
+  const { jql: _jql, ...persisted } = config
+  fs.writeFileSync(configPath(), JSON.stringify(persisted, null, 2), 'utf8')
   return config
 }
 
@@ -123,6 +127,18 @@ app.whenReady().then(() => {
     return jiraFetch<JiraUser>(config, '/rest/api/2/myself')
   })
 
+  // 用户搜索（经办人/报告人下拉）：Jira v2 user/search 的 username 支持中文姓名与账号
+  ipcMain.handle('jira:users', async (_event, query: string) => {
+    const config = readConfig()
+    const q = (query || '').trim()
+    if (!q) return []
+    const users = await jiraFetch<JiraUser[]>(config, '/rest/api/2/user/search', {
+      username: q,
+      maxResults: 20
+    })
+    return (users || []).filter((u) => u.active !== false)
+  })
+
   ipcMain.handle('jira:test', async (_event, config: JiraConfig) => {
     return jiraFetch<JiraUser>(config, '/rest/api/2/myself')
   })
@@ -160,16 +176,6 @@ app.whenReady().then(() => {
     return { transitionName: target.name, statusName: target.to.name }
   })
 
-  ipcMain.handle('jira:updateIssue', async (_event, key: string, fields: Record<string, unknown>) => {
-    const config = readConfig()
-    await jiraFetch<void>(
-      config,
-      `/rest/api/2/issue/${encodeURIComponent(key)}`,
-      undefined,
-      { method: 'PUT', body: { fields } }
-    )
-  })
-
   ipcMain.handle('jira:transitions', async (_event, key: string) => {
     const config = readConfig()
     const data = await jiraFetch<{ transitions: JiraTransition[] }>(
@@ -194,6 +200,28 @@ app.whenReady().then(() => {
       { method: 'POST', body: { transition: { id: transitionId } } }
     )
     return { transitionName: target.name, statusName: target.to?.name || '' }
+  })
+
+  ipcMain.handle('jira:updateIssue', async (_event, key: string, fields: Record<string, unknown>) => {
+    const config = readConfig()
+    await jiraFetch<void>(
+      config,
+      `/rest/api/2/issue/${encodeURIComponent(key)}`,
+      undefined,
+      { method: 'PUT', body: { fields } }
+    )
+  })
+
+  ipcMain.handle('jira:createIssue', async (_event, fields: Record<string, unknown>) => {
+    const config = readConfig()
+    const created = await jiraFetch<{ key: string; id: string; self: string }>(
+      config,
+      '/rest/api/2/issue',
+      undefined,
+      { method: 'POST', body: { fields } }
+    )
+    const base = (config.baseUrl || DEFAULT_CONFIG.baseUrl).replace(/\/+$/, '')
+    return { key: created.key, url: `${base}/browse/${created.key}` }
   })
 
   ipcMain.handle('shell:openExternal', async (_event, url: string) => {

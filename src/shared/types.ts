@@ -14,12 +14,14 @@ export interface JiraConfig {
     epic: number
   }
   refreshMinutes: number
+  defaultReporter?: JiraUser
 }
 
 export interface JiraUser {
   name: string
   displayName: string
   emailAddress: string
+  active?: boolean
 }
 
 export interface JiraIssueRaw {
@@ -66,6 +68,7 @@ export interface JiraApi {
   search(params: { jql: string; maxResults?: number; fields?: string }): Promise<JiraSearchResult>
   projects(): Promise<JiraProjectRaw[]>
   myself(): Promise<JiraUser>
+  users(query: string): Promise<JiraUser[]>
   test(config: JiraConfig): Promise<JiraUser>
   priorities(): Promise<JiraPriority[]>
   sprints(boardId: number): Promise<JiraSprint[]>
@@ -73,6 +76,7 @@ export interface JiraApi {
   transitions(key: string): Promise<JiraTransition[]>
   transition(key: string, transitionId: string): Promise<{ transitionName: string; statusName: string }>
   updateIssue(key: string, fields: Record<string, unknown>): Promise<void>
+  createIssue(fields: Record<string, unknown>): Promise<{ key: string; url: string }>
   openExternal(url: string): Promise<void>
 }
 
