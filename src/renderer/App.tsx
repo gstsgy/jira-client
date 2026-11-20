@@ -995,35 +995,52 @@ export default function App() {
     setLoading(true)
     setError(null)
     try {
-      const epicJql = mode === 'mine' ? JQL.epicMine : JQL.epicAll
-      const [todoRes, doneRes, epicRes, projectsRes, myRes] = await Promise.allSettled([
+      const emptyResult: JiraSearchResult = { total: 0, issues: [] }
+      const normalize = (raw: JiraSearchResult) => raw.issues.map((i) => normalizeIssue(i, cfg.baseUrl))
+
+      // 先取待办等基础数据（Epic 在 mine 模式依赖待办关联，故放第二步）
+      const [todoRes, doneRes, projectsRes, myRes] = await Promise.allSettled([
         window.jiraApi.search({ jql: JQL.todo, maxResults: cfg.pageSize.todo, fields: ISSUE_FIELDS }),
         window.jiraApi.search({ jql: JQL.done, maxResults: cfg.pageSize.done, fields: ISSUE_FIELDS }),
-        window.jiraApi.search({ jql: epicJql, maxResults: cfg.pageSize.epic, fields: ISSUE_FIELDS }),
         window.jiraApi.projects(),
         window.jiraApi.search({ jql: JQL.projectIssues, maxResults: 1000, fields: 'project,status' })
       ])
 
-      const failures = [todoRes, doneRes, epicRes, projectsRes, myRes].filter((r) => r.status === 'rejected')
-      if (failures.length === 5) {
-        setError(`无法连接 Jira：${errorText((failures[0] as PromiseRejectedResult).reason)}`)
+      const basics = [todoRes, doneRes, projectsRes, myRes]
+      if (basics.every((r) => r.status === 'rejected')) {
+        setError(`无法连接 Jira：${errorText((basics[0] as PromiseRejectedResult).reason)}`)
         return
       }
 
-      const emptyResult: JiraSearchResult = { total: 0, issues: [] }
-      const normalize = (raw: JiraSearchResult) => raw.issues.map((i) => normalizeIssue(i, cfg.baseUrl))
-      const todo = normalize(settledValue(todoRes, emptyResult))
+      const todoRaw = settledValue(todoRes, emptyResult)
+      const todo = normalize(todoRaw)
       const done = normalize(settledValue(doneRes, emptyResult))
-      const epics = normalize(settledValue(epicRes, emptyResult))
       const projects = settledValue(projectsRes, [] as JiraProjectRaw[]).filter((p) => !p.archived)
       const projectIssues = normalize(settledValue(myRes, emptyResult))
+
+      // Epic：mine 模式 = 我经办的 Epic OR 我的待办所关联的 Epic；all 模式 = 全部未完成
+      let epicRaw: JiraSearchResult = emptyResult
+      try {
+        if (mode === 'mine') {
+          const keys = [...new Set(todo.map((i) => i.epicKey).filter(Boolean))] as string[]
+          const linked = keys.length ? ` OR key IN (${keys.join(',')})` : ''
+          epicRaw = await window.jiraApi.search({
+            jql: `issuetype = Epic AND statusCategory != Done AND (assignee = currentUser()${linked}) ORDER BY updated DESC`,
+            maxResults: cfg.pageSize.epic,
+            fields: ISSUE_FIELDS
+          })
+        } else {
+          epicRaw = await window.jiraApi.search({ jql: JQL.epicAll, maxResults: cfg.pageSize.epic, fields: ISSUE_FIELDS })
+        }
+      } catch { /* Epic 拉取失败时保留空列表 */ }
+      const epics = normalize(epicRaw)
 
       setData({
         todo, done, epics, projects, projectIssues,
         totals: {
           todo: settledValue(todoRes, emptyResult).total,
           done: settledValue(doneRes, emptyResult).total,
-          epics: settledValue(epicRes, emptyResult).total
+          epics: epicRaw.total
         }
       })
       setLastSync(new Date())
@@ -1264,7 +1281,7 @@ export default function App() {
 
   const epicChildren = Object.values(epicProgress)
   const epicStats: StatItem[] = [
-    { label: epicMode === 'mine' ? '我负责的 Epic' : '活跃 Epic', value: data.totals.epics, hint: epicMode === 'mine' ? '当前分派给我' : '全部未完成', icon: Layers3, tone: 'purple' },
+    { label: epicMode === 'mine' ? '我的 Epic' : '活跃 Epic', value: data.totals.epics, hint: epicMode === 'mine' ? '我经办 + 待办关联' : '全部未完成', icon: Layers3, tone: 'purple' },
     { label: '进行中', value: data.epics.filter((e) => e.statusCategory !== 'done').length, hint: '尚未完成', icon: Target, tone: 'blue' },
     { label: '关联子任务', value: epicChildren.reduce((sum, p) => sum + p.total, 0), hint: '已加载 Epic 的统计', icon: ListTodo, tone: 'amber' },
     { label: '平均完成率', value: epicChildren.length ? `${Math.round(epicChildren.reduce((sum, p) => sum + (p.total ? p.done / p.total : 0), 0) / epicChildren.length * 100)}%` : '-', hint: '按关联子任务计算', icon: CheckCircle2, tone: 'green' }
@@ -1365,7 +1382,7 @@ export default function App() {
               <StatsRow items={epicStats} />
               <div className="toolbar epic-toolbar">
                 <div className="segmented">
-                  <button className={epicMode === 'mine' ? 'active' : ''} onClick={() => handleEpicMode('mine')}>我负责的</button>
+                  <button className={epicMode === 'mine' ? 'active' : ''} onClick={() => handleEpicMode('mine')}>我的 Epic</button>
                   <button className={epicMode === 'all' ? 'active' : ''} onClick={() => handleEpicMode('all')}>全部活跃</button>
                 </div>
                 <div className="search-box">

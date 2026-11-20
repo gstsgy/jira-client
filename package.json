@@ -9,7 +9,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.electron.json --noEmit",
     "build": "tsc -p tsconfig.electron.json && vite build",
     "start": "node scripts/start-electron.cjs",
-    "dist": "npm run build && electron-builder"
+    "dist": "npm run build && cross-env ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/ ELECTRON_BUILDER_BINARIES_MIRROR=https://npmmirror.com/mirrors/electron-builder-binaries/ electron-builder"
   },
   "author": "LeadIntelligent",
   "build": {
