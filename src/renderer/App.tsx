@@ -41,6 +41,19 @@ function settledValue<T>(result: PromiseSettledResult<T>, fallback: T): T {
   return result.status === 'fulfilled' ? result.value : fallback
 }
 
+const BOARD_ID = 16
+
+// "本周"按 Sprint 起止日期判定，避免 Jira 未及时关闭上一周期时一直停在旧 Sprint
+function sprintForToday(sprints: JiraSprint[]): JiraSprint | undefined {
+  const now = Date.now()
+  const byDate = sprints.find((s) => {
+    const start = s.startDate ? new Date(s.startDate).getTime() : NaN
+    const end = s.endDate ? new Date(s.endDate).getTime() : NaN
+    return Number.isFinite(start) && Number.isFinite(end) && now >= start && now < end
+  })
+  return byDate || sprints.find((s) => s.state?.toLowerCase() === 'active')
+}
+
 function errorText(reason: unknown): string {
   return reason instanceof Error ? reason.message : String(reason)
 }
@@ -844,11 +857,11 @@ function CreateIssueModal({ projects, currentUser, defaultReporter, preferredPro
       }
     }).catch(() => { /* 拉不到 Epic 时保留空列表 */ })
     // Sprint 用当前活跃看板（默认 16），flt 与项目强相关时可调整
-    window.jiraApi.sprints(16).then((list) => {
+    window.jiraApi.sprints(BOARD_ID).then((list) => {
       if (!cancelled) {
         setSprints(list)
-        const active = list.find((s) => s.state === 'active')
-        if (active) setSprintId(String(active.id))
+        const current = sprintForToday(list)
+        if (current) setSprintId(String(current.id))
       }
     }).catch(() => { /* 拉不到 Sprint 时保留空列表 */ })
     return () => { cancelled = true }
@@ -970,6 +983,7 @@ export default function App() {
   const [config, setConfig] = useState<JiraConfig | null>(null)
   const [user, setUser] = useState<JiraUser | null>(null)
   const [data, setData] = useState<AppData>(EMPTY_DATA)
+  const [boardSprints, setBoardSprints] = useState<JiraSprint[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [lastSync, setLastSync] = useState<Date | null>(null)
@@ -999,14 +1013,15 @@ export default function App() {
       const normalize = (raw: JiraSearchResult) => raw.issues.map((i) => normalizeIssue(i, cfg.baseUrl))
 
       // 先取待办等基础数据（Epic 在 mine 模式依赖待办关联，故放第二步）
-      const [todoRes, doneRes, projectsRes, myRes] = await Promise.allSettled([
+      const [todoRes, doneRes, projectsRes, myRes, sprintsRes] = await Promise.allSettled([
         window.jiraApi.search({ jql: JQL.todo, maxResults: cfg.pageSize.todo, fields: ISSUE_FIELDS }),
         window.jiraApi.search({ jql: JQL.done, maxResults: cfg.pageSize.done, fields: ISSUE_FIELDS }),
         window.jiraApi.projects(),
-        window.jiraApi.search({ jql: JQL.projectIssues, maxResults: 1000, fields: 'project,status' })
+        window.jiraApi.search({ jql: JQL.projectIssues, maxResults: 1000, fields: 'project,status' }),
+        window.jiraApi.sprints(BOARD_ID)
       ])
 
-      const basics = [todoRes, doneRes, projectsRes, myRes]
+      const basics = [todoRes, doneRes, projectsRes, myRes, sprintsRes]
       if (basics.every((r) => r.status === 'rejected')) {
         setError(`无法连接 Jira：${errorText((basics[0] as PromiseRejectedResult).reason)}`)
         return
@@ -1017,6 +1032,8 @@ export default function App() {
       const done = normalize(settledValue(doneRes, emptyResult))
       const projects = settledValue(projectsRes, [] as JiraProjectRaw[]).filter((p) => !p.archived)
       const projectIssues = normalize(settledValue(myRes, emptyResult))
+      const sprints = settledValue(sprintsRes, [] as JiraSprint[])
+      setBoardSprints(sprints)
 
       // Epic：mine 模式 = 我经办的 Epic OR 我的待办所关联的 Epic；all 模式 = 全部未完成
       let epicRaw: JiraSearchResult = emptyResult
@@ -1176,11 +1193,13 @@ export default function App() {
     [data]
   )
 
-  // 当前活跃 Sprint：优先取待办里 state=ACTIVE 的，回退到已完成页命中的 openSprints
+  // 当前 Sprint：按看板 Sprint 起止日期定位本周，Jira 状态滞后时回退到 ACTIVE / 最近完成项
   const currentSprint = useMemo(() => {
+    const byDate = sprintForToday(boardSprints)
+    if (byDate) return byDate.name
     const active = data.todo.find((i) => i.sprint && i.sprintState?.toUpperCase() === 'ACTIVE')
     return active?.sprint || data.done[0]?.sprint || null
-  }, [data.todo, data.done])
+  }, [boardSprints, data.todo, data.done])
 
   const [filteredTodo, filteredDone, filteredEpics] = useMemo(() => {
     const match = (issue: Issue) => {
@@ -1247,7 +1266,8 @@ export default function App() {
     const weekOpen = currentSprint ? data.todo.filter((i) => i.sprint === currentSprint) : []
     const weekDone = data.done.filter((i) => !currentSprint || i.sprint === currentSprint)
     // 下周 Sprint：待办里 FUTURE 状态、sprintId 大于当前的最近一个
-    const currentId = Number(data.todo.find((i) => i.sprint === currentSprint)?.sprintId) || 0
+    const currentId = sprintForToday(boardSprints)?.id
+      || Number(data.todo.find((i) => i.sprint === currentSprint)?.sprintId) || 0
     const sprints = new Map<string, number>()
     data.todo.forEach((i) => {
       if (i.sprint && Number(i.sprintId) > currentId) sprints.set(i.sprint, Number(i.sprintId))
@@ -1263,7 +1283,7 @@ export default function App() {
       nextHours: hoursOf(nextIssues),
       nextSprint
     }
-  }, [data.todo, data.done, currentSprint, hoursOf])
+  }, [data.todo, data.done, currentSprint, boardSprints, hoursOf])
 
   const todoStats: StatItem[] = [
     { label: '本周工时', value: `${weekStats.weekHours}h`, hint: `${currentSprint || '本周'} 预估合计`, icon: Clock3, tone: 'blue' },
