@@ -19,6 +19,13 @@
 
 直接运行仓库根目录下的 `release\我的任务.exe`（构建产物）。
 
+## 打不开 / 没反应时排查
+
+- 启动过程会写入日志：`%APPDATA%\my-jira-tasks\startup.log`（记录系统、配置是否读到、所选渲染器、失败原因、进程异常）。
+- 默认用 wgpu（DX12）渲染；若创建失败会自动回退到 OpenGL（Glow）；两者都失败会弹出错误提示框并显示具体原因。
+- 如果**连 startup.log 都没有生成**：说明 exe 根本没被执行（被杀毒/SmartScreen/企业管控拦截、或系统位数/版本不支持），检查安全软件拦截记录，右键 exe → 属性 → 解除锁定，或换一个目录运行。
+- 新机器没有配置文件时会以空 Token 启动，界面照常打开，到「配置」页填 Token 即可。
+
 ## 构建
 
 ```powershell
@@ -34,7 +41,7 @@ cargo build --release
   - `as.exe` 可取自 MSYS2 `mingw-w64-x86_64-binutils`
   - `libshlwapi.a` 可用 `dlltool -d shlwapi.def -D shlwapi.dll -l libshlwapi.a -m i386:x86-64 -f --64 --no-leading-underscore` 生成，def 中导出 `AssocQueryStringW`
 - `.cargo/config.toml` 配置了 `rsproxy.cn` 镜像，加速依赖下载
-- 渲染后端使用 wgpu DX12（`Cargo.toml` 显式启用 `wgpu` 的 `dx12` feature），避免部分远程桌面/虚拟机只有 OpenGL 1.1 时无法启动
+- 渲染后端默认 wgpu DX12（`Cargo.toml` 显式启用 `wgpu` 的 `dx12` feature），避开部分远程桌面/虚拟机只有 OpenGL 1.1 的问题；启动失败自动回退 OpenGL（Glow）
 
 ## 目录
 
