@@ -1,0 +1,25 @@
+[package]
+name = "my-jira-tasks"
+version = "1.0.0"
+edition = "2021"
+
+[[bin]]
+name = "my-jira-tasks"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[dependencies]
+eframe = { version = "0.27.2", features = ["wgpu"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "native-tls"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+open = "5"
+# egui-wgpu 默认关闭了 wgpu 后端特性，这里显式启用 DX12
+wgpu = { version = "0.19.4", default-features = false, features = ["dx12"] }
