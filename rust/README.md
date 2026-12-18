@@ -21,10 +21,14 @@
 
 ## 打不开 / 没反应时排查
 
-- 启动过程会写入日志：`%APPDATA%\my-jira-tasks\startup.log`（记录系统、配置是否读到、所选渲染器、失败原因、进程异常）。
-- 默认用 wgpu（DX12）渲染；若创建失败会自动回退到 OpenGL（Glow）；两者都失败会弹出错误提示框并显示具体原因。
-- 如果**连 startup.log 都没有生成**：说明 exe 根本没被执行（被杀毒/SmartScreen/企业管控拦截、或系统位数/版本不支持），检查安全软件拦截记录，右键 exe → 属性 → 解除锁定，或换一个目录运行。
+- 启动过程写入日志：`%APPDATA%\my-jira-tasks\startup.log`（系统、配置、渲染器选择、每步结果、异常）。
+- 应用采用「守护进程 + 渲染子进程」结构：
+  - 父进程先试 wgpu（DX12），超过 12 秒未画出前两帧、或子进程提前退出/崩溃，就结束它并自动改试 OpenGL（Glow）。
+  - 成功的渲染器会记到 `%APPDATA%\my-jira-tasks\renderer.txt`，之后优先使用，不再等待。
+  - 两种都失败会弹窗提示，并把原因写入日志。
+- 如果**连 startup.log 都没有生成**：说明 exe 根本没被执行（被杀毒/SmartScreen/企业管控拦截、或系统位数/版本不支持），检查安全软件拦截记录，右键 exe → 属性 → 解除锁定。
 - 新机器没有配置文件时会以空 Token 启动，界面照常打开，到「配置」页填 Token 即可。
+- 已知在个别机器上 DX12 初始化会卡住不返回（日志停在 `init renderer=wgpu`）；新版的守护进程会在 12 秒后自动切到 OpenGL。
 
 ## 构建
 
@@ -45,7 +49,7 @@ cargo build --release
 
 ## 目录
 
-- `src/main.rs` 入口与窗口设置
+- `src/main.rs` 入口、守护/渲染器选择、启动日志
 - `src/model.rs` 数据模型、JQL 常量、配置读写、日期/工时等工具
 - `src/jira.rs` Jira REST / Agile API 客户端
 - `src/app.rs` egui 界面与交互

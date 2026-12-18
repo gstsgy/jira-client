@@ -178,6 +178,8 @@ pub struct App {
     rx: Receiver<Msg>,
     load_seq: u64,
     last_load: Instant,
+    ready_signal: Option<std::path::PathBuf>,
+    ready_frames: u32,
 
     // 筛选
     search: String,
@@ -222,6 +224,8 @@ impl App {
             rx,
             load_seq: 0,
             last_load: Instant::now(),
+            ready_signal: std::env::var_os("MYTASKS_READY_FILE").map(std::path::PathBuf::from),
+            ready_frames: 0,
             search: String::new(),
             project_filter: "all".into(),
             status_filter: "all".into(),
@@ -1969,6 +1973,18 @@ impl App {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        // 前两帧成功跑完（中间至少完成一次绘制）后通知父进程“渲染正常”
+        if self.ready_signal.is_some() {
+            self.ready_frames += 1;
+            if self.ready_frames == 1 {
+                ctx.request_repaint();
+            } else if self.ready_frames == 2 {
+                if let Some(p) = self.ready_signal.take() {
+                    let _ = std::fs::write(&p, "ok");
+                    crate::log("first frames rendered");
+                }
+            }
+        }
         while let Ok(msg) = self.rx.try_recv() {
             self.handle_msg(msg, ctx);
         }
